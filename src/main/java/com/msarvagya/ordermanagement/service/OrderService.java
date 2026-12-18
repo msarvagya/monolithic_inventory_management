@@ -1,11 +1,12 @@
 package com.msarvagya.ordermanagement.service;
 
-import java.util.List;
 import java.util.UUID;
 
 
-import com.msarvagya.ordermanagement.dto.OrderResponseDto;
-import com.msarvagya.ordermanagement.dto.CheckoutItemDto;
+import com.msarvagya.ordermanagement.dto.request.OrderCancellationRequestDto;
+import com.msarvagya.ordermanagement.dto.request.OrderFulfillmentRequestDto;
+import com.msarvagya.ordermanagement.dto.response.OrderResponseDto;
+import com.msarvagya.ordermanagement.dto.request.OrderCreationRequestDto;
 
 public interface OrderService {
 
@@ -15,11 +16,18 @@ public interface OrderService {
      * snapshot the current catalog prices, and save the Order as PENDING_PAYMENT.
      * MUST be wrapped in a strict transaction boundary to ensure atomicity.
      *
-     * @param customerId The UUID of the purchasing user.
-     * @param items      A list of requested products and their quantities.
+     * @param orderRequestDto which contains customer id and List of CheckoutItemDto
      * @return OrderResponseDto containing the generated Order ID and calculated total.
      */
-    OrderResponseDto initiateCheckout(UUID customerId, List<CheckoutItemDto> items);
+    OrderResponseDto initiateCheckout(OrderCreationRequestDto orderRequestDto);
+
+
+    /**
+     * Handles the cancellation of checkout.
+     * Aims to iterate through all the items in order and call Inventory Service to release stock,
+     * @param orderCancellationRequestDto having field of order id and customer id
+     */
+    public void cancelCheckout(OrderCancellationRequestDto orderCancellationRequestDto);
 
     /**
      * Transitions an order from PENDING_PAYMENT to COMPLETED.
@@ -28,19 +36,30 @@ public interface OrderService {
      * MUST enforce idempotency to safely ignore duplicate webhook deliveries.
      *
      * @param orderId              The UUID of the order.
-     * @param transactionReference The tracking ID provided by the payment gateway.
+     *
      */
-    void confirmOrderPayment(UUID orderId, String transactionReference);
+    void confirmOrder(UUID orderId);
 
     /**
-     * Transitions an order from PENDING_PAYMENT to CANCELLED.
+     * Transitions an order from PENDING to CANCELLED.
      * Aims to abort the checkout flow. It must call InventoryService.releaseStock()
      * for every item in the order.
      *
-     * @param orderId The UUID of the order to cancel.
-     * @param reason  The justification for cancellation (e.g., "PAYMENT_FAILED", "USER_ABORTED").
+     * @param cancellationRequestDto which contains the order id, customer's id and reason for cancellation
+     *
      */
-    void cancelOrder(UUID orderId, String reason);
+    void cancelOrder(OrderCancellationRequestDto cancellationRequestDto);
+
+
+    /**
+     * Transitions an order from CONFIRMED to FULFILLED.
+     * Aims to update the fulfillment status by inventory manager side. It must call InventoryService.commitStock()
+     * for every item in the order.
+     *
+     * @param fulfillmentRequestDto The UUID of the order and customer to fulfill order.
+
+     */
+    void fulfillOrder(OrderFulfillmentRequestDto fulfillmentRequestDto);
 
     /**
      * Retrieves the current state and line items of an order.
@@ -48,7 +67,8 @@ public interface OrderService {
      * MUST utilize JOIN FETCH or EntityGraphs to prevent N+1 queries.
      *
      * @param orderId The UUID of the order.
+     * @param  userId The UUID of the user
      * @return OrderResponseDto detailing status, total, and items.
      */
-    OrderResponseDto fetchOrderState(UUID orderId);
+    OrderResponseDto fetchOrderState(UUID orderId, UUID userId);
 }

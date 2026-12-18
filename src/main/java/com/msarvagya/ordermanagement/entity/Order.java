@@ -1,12 +1,17 @@
 package com.msarvagya.ordermanagement.entity;
 
-import com.msarvagya.ordermanagement.entity.enums.OrderStatus;
+import com.msarvagya.ordermanagement.enums.OrderStatus;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -14,61 +19,66 @@ import java.util.*;
 @Getter
 @Setter
 @NoArgsConstructor
+@AllArgsConstructor
+@Table(name = "orders")
 public class Order {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
+    @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @ManyToOne
-    @JoinColumn(name = "customer_id", nullable = false)
-    private Customer customer;
+    @Column(name = "customer_id", nullable = false, updatable = false)
+    private UUID customerId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(name = "order_status", nullable = false, length = 32)
     private OrderStatus status;
 
-    @Column(nullable = false, updatable = false)
-    private BigDecimal totalAmount;
+    @Column(name = "total_amount", nullable = false, updatable = false)
+    private Long totalAmount;
 
-    @Column(nullable = false)
-    private Currency currency;
+    @Column(nullable = false, updatable = false, length = 3)
+    private String currency;
 
-    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
-    private Set<OrderItem> orderItems;
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "cancellation_reason")
+    private String cancellationReason;
 
-    @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    @Column(name = "cancellation_date")
+    private Instant cancellationDate;
 
-    @Column(nullable = false)
-    private LocalDateTime updatedAt;
+    @Version
+    @Column(name = "version")
+    private Long version;
 
-    public Order(Customer customer) {
-        this.customer = customer;
-        this.orderItems = new HashSet<>();
-        this.currency = Currency.getInstance(Locale.US);
-        this.totalAmount = BigDecimal.valueOf(0);
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+
+    public Order(UUID customerId) {
+        this.customerId = customerId;
+        this.status = OrderStatus.PENDING;
+        this.totalAmount = 0L;
+        this.currency = "USD";
+        this.version = 0L;
     }
+
+
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
-        updatedAt = LocalDateTime.now();
-        status = OrderStatus.PENDING_PAYMENT;
+        createdAt = Instant.now();
+        updatedAt = Instant.now();
+        status = OrderStatus.PENDING;
     }
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = Instant.now();
     }
-
-    public void updateStatus(Order updated) {
-        this.status = updated.getStatus();
-    }
-
-    public void addOrderItem(OrderItem orderItem) {
-        this.orderItems.add(orderItem);
-        this.totalAmount = this.totalAmount.add(orderItem.getLineTotal());
-        orderItem.setOrder(this);
-    }
-
 }

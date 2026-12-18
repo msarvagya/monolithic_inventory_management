@@ -1,90 +1,179 @@
 package com.msarvagya.ordermanagement.service.impl;
 
-import com.msarvagya.ordermanagement.dto.CheckoutItemDto;
-import com.msarvagya.ordermanagement.dto.OrderResponseDto;
-import com.msarvagya.ordermanagement.entity.Customer;
-import com.msarvagya.ordermanagement.entity.Order;
-import com.msarvagya.ordermanagement.entity.OrderItem;
-import com.msarvagya.ordermanagement.entity.Product;
-import com.msarvagya.ordermanagement.exception.CustomerNotFoundException;
-import com.msarvagya.ordermanagement.exception.ProductNotFoundException;
-import com.msarvagya.ordermanagement.repository.CustomerRepository;
+import com.msarvagya.ordermanagement.dto.request.OrderCancellationRequestDto;
+import com.msarvagya.ordermanagement.dto.request.OrderFulfillmentRequestDto;
+import com.msarvagya.ordermanagement.dto.response.OrderResponseDto;
+import com.msarvagya.ordermanagement.dto.request.OrderCreationRequestDto;
+import com.msarvagya.ordermanagement.entity.*;
+import com.msarvagya.ordermanagement.enums.OrderStatus;
+import com.msarvagya.ordermanagement.exception.InvalidRequestException;
+import com.msarvagya.ordermanagement.exception.OrderNotFoundException;
+import com.msarvagya.ordermanagement.exception.UnauthorisedUserException;
+import com.msarvagya.ordermanagement.repository.CheckoutItemRepository;
 import com.msarvagya.ordermanagement.repository.OrderRepository;
-import com.msarvagya.ordermanagement.repository.ProductRepository;
 import com.msarvagya.ordermanagement.service.OrderService;
-import jakarta.transaction.Transactional;
-import org.springframework.orm.jpa.JpaTransactionManager;
+import com.msarvagya.ordermanagement.service.ProductService;
+import com.msarvagya.ordermanagement.service.UserAuthService;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
 public class OrderServiceImpl implements OrderService {
 
-    private ProductRepository productRepository;
     private OrderRepository orderRepository;
-    private CustomerRepository customerRepository;
+    private CheckoutItemRepository checkoutItemRepository;
 
+    private ProductService productService;
+    private UserAuthService userAuthService;
     private InventoryServiceImpl inventoryService;
 
     @Override
     @Transactional
-    public OrderResponseDto initiateCheckout(UUID customerId, List<CheckoutItemDto> items) {
+    public OrderResponseDto initiateCheckout(OrderCreationRequestDto orderRequestDto) {
+        UUID customerId = orderRequestDto.customerId();
+        Map<UUID, Integer> checkoutItems = orderRequestDto.items();
 
-        for(CheckoutItemDto itemDto: items) {
-            if(itemDto.getProductId() == null)  throw new IllegalArgumentException("Product ID cannot be null");
-            if(itemDto.getQuantity() == null || itemDto.getQuantity() < 1) throw new IllegalArgumentException("Quantity must be greater than zero");
+        userAuthService.authenticateUser(orderRequestDto.customerId());
+
+        Order order = new Order(customerId);
+        List<CheckoutItem> checkoutItemList = inventoryService.batchReserveStock(checkoutItems, order.getId());
+        Long totalAmountCents = 0L;
+        for(CheckoutItem checkoutItem: checkoutItemList) {
+            totalAmountCents += checkoutItem.getLineTotal();
         }
 
-        Customer customer = customerRepository.get(customerId)
-                .orElseThrow(()-> new CustomerNotFoundException("Customer Not Found With This ID"));
-        Map<UUID, Integer> quantities = items.stream()
-                .collect(Collectors.toMap(CheckoutItemDto::getProductId, CheckoutItemDto::getQuantity));
-        Set<UUID> itemIds = quantities.keySet();
+        order.setTotalAmount(totalAmountCents);
 
-        List<Product> products = productRepository.getAll(itemIds);
+        //Initiate payment process
 
-        if(products.size() != items.size()) {
-            throw new ProductNotFoundException("One or more product is not found");
-        }
-
-        Set<OrderItem> orderItems = products.stream()
-                .map(a ->
-                        new OrderItem(
-                                null,
-                                null,
-                                quantities.get(a.getId()),
-                                a.getCurrentPrice()))
-                .collect(Collectors.toSet());
-
-        //Order Creation
-        Order order = new Order(customer);
-
-        //Inventory reservation
-        for(Product product: products) {
-            inventoryService.reserveStock(product.getId(), quantities.get(product.getId()));
-        }
-
-        for(OrderItem orderItem: orderItems) {
-            order.addOrderItem(orderItem);
-        }
-        // Order persistence
-        orderRepository.create(order);
-        return new OrderResponseDto(order);
+        return new OrderResponseDto(
+                order.getId(),
+                order.getCustomerId(),
+                order.getStatus(),
+                order.getTotalAmount(),
+                order.getCurrency(),
+                order.getCreatedAt(),
+                order.getUpdatedAt()
+        );
     }
 
     @Override
-    public void confirmOrderPayment(UUID orderId, String transactionReference) {
+    @Transactional
+    public void cancelCheckout(OrderCancellationRequestDto cancelOrderRequestDto) {
+        UUID customerId = cancelOrderRequestDto.customerId();
+        UUID orderId = cancelOrderRequestDto.orderId();
+        userAuthService.authenticateUser(customerId);
+
+        Order order = orderRepository.getReferenceById(orderId);
+
+        if(order.getStatus() != OrderStatus.PENDING)
+            throw new IllegalStateException("Cancellation is not applicable to this checkout.");
+
+        if(customerId != order.getCustomerId())
+            throw new UnauthorisedUserException(customerId, "cancel checkout with Id: " + orderId);
+
+        List<CheckoutItem> checkoutItems = checkoutItemRepository.findAllByOrderId(orderId);
+        Map<UUID, Integer>  idQtyMap = checkoutItems
+                .stream()
+                .collect(Collectors.toUnmodifiableMap(
+                        CheckoutItem::getProductId,
+                        CheckoutItem::getQuantity
+                ));
+
+        inventoryService.releaseStock(idQtyMap);
+
+        //As checkout is canceled no need for refund;
+    }
+
+    @Override
+    @Transactional
+    public void confirmOrder(UUID orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+        List<CheckoutItem> checkoutItems = checkoutItemRepository.findAllByOrderId(order.getId());
+        //I believe that up to this point there is no way I am storing an empty order
+
+        Map<UUID, Integer> idQtyMap = checkoutItems
+                .stream().collect(Collectors.toMap(CheckoutItem::getProductId, CheckoutItem::getQuantity));
+
+        inventoryService.commitStock(idQtyMap);
+
+        order.setStatus(OrderStatus.CONFIRMED);
+    }
+
+
+    @Override
+    @Transactional
+    public void cancelOrder(OrderCancellationRequestDto cancellationRequestDto) {
+        UUID orderId = cancellationRequestDto.orderId();
+        UUID customerId = cancellationRequestDto.customerId();
+        String reason = cancellationRequestDto.cancellationReason();
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+
+        if(order.getStatus() != OrderStatus.CONFIRMED) {
+            throw new InvalidRequestException("Order with order Id: " + orderId
+                    + " is not eligible for cancellation as order status is :" + order.getStatus());
+        }
+
+        userAuthService.authenticateUser(customerId);
+
+        if(customerId != order.getCustomerId())
+            throw new UnauthorisedUserException(customerId, "cancel order with Id: " + orderId);
+
+
+        List<CheckoutItem> checkoutItems = checkoutItemRepository.findAllByOrderId(order.getId());
+        //I believe that up to this point there is no way I am storing an empty order into my db
+
+        Map<UUID, Integer> idQtyMap = checkoutItems
+                .stream().collect(Collectors.toMap(CheckoutItem::getProductId, CheckoutItem::getQuantity));
+
+        inventoryService.restoreStock(idQtyMap);
+
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancellationReason(reason);
+        order.setCancellationDate(Instant.now());
+
+        //initiate refund
 
     }
 
     @Override
-    public void cancelOrder(UUID orderId, String reason) {
+    @Transactional
+    public void fulfillOrder(OrderFulfillmentRequestDto fulfillmentRequestDto) {
+        UUID orderId = fulfillmentRequestDto.orderId();
+        UUID customerId = fulfillmentRequestDto.customerId();
+        Order order = orderRepository.findById(orderId).
+                orElseThrow(() -> new OrderNotFoundException(orderId));
 
+        if(customerId != order.getCustomerId())
+            throw new UnauthorisedUserException(customerId, "cancel order with Id: " + orderId);
+
+        if(order.getStatus() != OrderStatus.CONFIRMED) {
+            throw new IllegalArgumentException("Order cannot be fulfilled");
+        }
+
+        order.setStatus(OrderStatus.FULFILLED);
     }
 
     @Override
-    public OrderResponseDto fetchOrderState(UUID orderId) {
-        return null;
+    @Transactional(readOnly = true)
+    public OrderResponseDto fetchOrderState(UUID orderId, UUID userId) {
+        userAuthService.authenticateUser(userId);
+        Order order = orderRepository.findById(orderId).
+                orElseThrow(() -> new OrderNotFoundException(orderId));
+
+        return new OrderResponseDto(
+                order.getId(),
+                order.getCustomerId(),
+                order.getStatus(),
+                order.getTotalAmount(),
+                order.getCurrency(),
+                order.getCreatedAt(),
+                order.getUpdatedAt()
+        );
     }
 
 }
