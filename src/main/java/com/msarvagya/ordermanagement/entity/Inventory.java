@@ -39,6 +39,7 @@ public class Inventory {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+
     @PrePersist
     protected void onCreate() {
         createdAt = Instant.now();

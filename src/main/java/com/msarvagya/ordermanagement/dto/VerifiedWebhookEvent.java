@@ -7,7 +7,7 @@ public record VerifiedWebhookEvent(
         String eventType,
         String paymentIntentId,
         UUID orderId,
-        Long amountMinorUnits,
+        Long amountCents,
         String currency,
         String failureReason
 ) {

@@ -1,7 +1,9 @@
 package com.msarvagya.ordermanagement.service.impl;
 
+import com.msarvagya.ordermanagement.dto.PaymentIntentDto;
 import com.msarvagya.ordermanagement.dto.request.OrderCancellationRequestDto;
 import com.msarvagya.ordermanagement.dto.request.OrderFulfillmentRequestDto;
+import com.msarvagya.ordermanagement.dto.response.OrderPaymentResponseDto;
 import com.msarvagya.ordermanagement.dto.response.OrderResponseDto;
 import com.msarvagya.ordermanagement.dto.request.OrderCreationRequestDto;
 import com.msarvagya.ordermanagement.entity.*;
@@ -12,6 +14,7 @@ import com.msarvagya.ordermanagement.exception.UnauthorisedUserException;
 import com.msarvagya.ordermanagement.repository.CheckoutItemRepository;
 import com.msarvagya.ordermanagement.repository.OrderRepository;
 import com.msarvagya.ordermanagement.service.OrderService;
+import com.msarvagya.ordermanagement.service.PaymentOrchestrationService;
 import com.msarvagya.ordermanagement.service.ProductService;
 import com.msarvagya.ordermanagement.service.UserAuthService;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +28,7 @@ public class OrderServiceImpl implements OrderService {
     private OrderRepository orderRepository;
     private CheckoutItemRepository checkoutItemRepository;
 
+    PaymentOrchestrationService paymentService;
     private ProductService productService;
     private UserAuthService userAuthService;
     private InventoryServiceImpl inventoryService;
@@ -46,7 +50,12 @@ public class OrderServiceImpl implements OrderService {
 
         order.setTotalAmount(totalAmountCents);
 
-        //Initiate payment process
+        PaymentIntentDto paymentIntentDto = paymentService.createPaymentSession(
+                order.getId(),
+                order.getTotalAmount()
+        );
+
+
 
         return new OrderResponseDto(
                 order.getId(),
@@ -55,7 +64,7 @@ public class OrderServiceImpl implements OrderService {
                 order.getTotalAmount(),
                 order.getCurrency(),
                 order.getCreatedAt(),
-                order.getUpdatedAt()
+                order.getCreatedAt().plusSeconds(60 * 10)
         );
     }
 
@@ -160,8 +169,7 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional(readOnly = true)
-    public OrderResponseDto fetchOrderState(UUID orderId, UUID userId) {
-        userAuthService.authenticateUser(userId);
+    public OrderResponseDto fetchOrderState(UUID orderId) {
         Order order = orderRepository.findById(orderId).
                 orElseThrow(() -> new OrderNotFoundException(orderId));
 
@@ -176,4 +184,10 @@ public class OrderServiceImpl implements OrderService {
         );
     }
 
+    public void markForRefund(UUID orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+
+        order.setStatus(OrderStatus.REFUNDABLE);
+    }
 }

@@ -67,8 +67,12 @@ public interface OrderService {
      * MUST utilize JOIN FETCH or EntityGraphs to prevent N+1 queries.
      *
      * @param orderId The UUID of the order.
-     * @param  userId The UUID of the user
      * @return OrderResponseDto detailing status, total, and items.
      */
-    OrderResponseDto fetchOrderState(UUID orderId, UUID userId);
+    OrderResponseDto fetchOrderState(UUID orderId);
+
+
+    void markForRefund(UUID orderId);
+
+
 }
