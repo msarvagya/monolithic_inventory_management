@@ -58,10 +58,11 @@ CREATE TABLE orders(
     order_status VARCHAR(32) NOT NULL,
     total_amount BIGINT NOT NULL,
     currency VARCHAR(3) NOT NULL DEFAULT 'USD',
-    cancellation_reason TEXT,
+    cancellation_reason VARCHAR(512),
     cancellation_date TIMESTAMPZ,
     version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPZ NOT NULL,
     updated_at TIMESTAMPZ NOT NULL DEFAULT NOW(),
     CONSTRAINT pk_orders PRIMARY KEY (id),
     CONSTRAINT fk_orders_customer_id FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
@@ -70,6 +71,8 @@ CREATE TABLE orders(
 );
 
 CREATE INDEX idx_orders_customers_created ON orders (customer_id, created_at DESC);
+CREATE INDEX idx_orders_pending_expires_at_id ON orders (expires_at ASC, id ASC)
+    WHERE status IN ('PENDING', 'PROCESSING');
 --rollback DROP TABLE orders;
 
 --changeset sarvagya:001-05-create-order-item
@@ -101,7 +104,7 @@ CREATE TABLE processed_webhook_event(
 );
 --rollback DROP TABLE processed_webhook_event;
 
---changeset sarvagya:001-06-create-payments
+--changeset sarvagya:001-07-create-payments
 --comment: Append-only payment ledger
 CREATE TABLE payments (
     id UUID NOT NULL DEFAULT gen_random_uuid(),

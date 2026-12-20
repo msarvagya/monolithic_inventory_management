@@ -2,10 +2,7 @@ package com.msarvagya.ordermanagement.entity;
 
 import com.msarvagya.ordermanagement.enums.OrderStatus;
 import jakarta.persistence.*;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import lombok.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.type.SqlTypes;
@@ -40,8 +37,7 @@ public class Order {
     @Column(nullable = false, updatable = false, length = 3)
     private String currency;
 
-    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
-    @Column(name = "cancellation_reason")
+    @Column(name = "cancellation_reason", length = 512)
     private String cancellationReason;
 
     @Column(name = "cancellation_date")
@@ -54,6 +50,9 @@ public class Order {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    @Column(name = "expires_at", nullable = false)
+    private Instant expiresAt;
 
 
     @Column(name = "updated_at", nullable = false)
@@ -75,7 +74,7 @@ public class Order {
     @PrePersist
     protected void onCreate() {
         createdAt = Instant.now();
-        updatedAt = Instant.now();
+        updatedAt = createdAt;
         status = OrderStatus.PENDING;
     }
 

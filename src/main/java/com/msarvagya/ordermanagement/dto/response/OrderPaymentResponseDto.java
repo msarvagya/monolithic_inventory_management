@@ -11,8 +11,6 @@ public record OrderPaymentResponseDto(
         OrderStatus orderStatus,
         Long totalAmount,
         String currency,
-        String clientSecret,
-        Instant createdAt,
-        Instant expiresAt
+        String clientSecret
 ) {
 }

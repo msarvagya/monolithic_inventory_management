@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import com.msarvagya.ordermanagement.dto.request.OrderCancellationRequestDto;
 import com.msarvagya.ordermanagement.dto.request.OrderFulfillmentRequestDto;
+import com.msarvagya.ordermanagement.dto.request.OrderPaymentRequestDto;
+import com.msarvagya.ordermanagement.dto.response.OrderPaymentResponseDto;
 import com.msarvagya.ordermanagement.dto.response.OrderResponseDto;
 import com.msarvagya.ordermanagement.dto.request.OrderCreationRequestDto;
 
@@ -21,6 +23,14 @@ public interface OrderService {
      */
     OrderResponseDto initiateCheckout(OrderCreationRequestDto orderRequestDto);
 
+
+    /**
+     * Handles the payment initiation
+     * Aims to call the payment service to create the payment intent
+     * @param paymentRequestDto contains order id and customer id
+     */
+
+     OrderPaymentResponseDto proceedForPayment(OrderPaymentRequestDto paymentRequestDto);
 
     /**
      * Handles the cancellation of checkout.

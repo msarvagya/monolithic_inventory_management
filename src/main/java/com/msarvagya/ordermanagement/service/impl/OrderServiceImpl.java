@@ -3,6 +3,7 @@ package com.msarvagya.ordermanagement.service.impl;
 import com.msarvagya.ordermanagement.dto.PaymentIntentDto;
 import com.msarvagya.ordermanagement.dto.request.OrderCancellationRequestDto;
 import com.msarvagya.ordermanagement.dto.request.OrderFulfillmentRequestDto;
+import com.msarvagya.ordermanagement.dto.request.OrderPaymentRequestDto;
 import com.msarvagya.ordermanagement.dto.response.OrderPaymentResponseDto;
 import com.msarvagya.ordermanagement.dto.response.OrderResponseDto;
 import com.msarvagya.ordermanagement.dto.request.OrderCreationRequestDto;
@@ -17,9 +18,14 @@ import com.msarvagya.ordermanagement.service.OrderService;
 import com.msarvagya.ordermanagement.service.PaymentOrchestrationService;
 import com.msarvagya.ordermanagement.service.ProductService;
 import com.msarvagya.ordermanagement.service.UserAuthService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.resilience.annotation.Retryable;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -33,15 +39,23 @@ public class OrderServiceImpl implements OrderService {
     private UserAuthService userAuthService;
     private InventoryServiceImpl inventoryService;
 
+    @Value("${app.reservation.ttl:15}")
+    private long expirationMinutes;
+
+    @Value("${app.reservation.payment-grace-period:5m}")
+    private Duration paymentGracePeriod;
+
     @Override
     @Transactional
     public OrderResponseDto initiateCheckout(OrderCreationRequestDto orderRequestDto) {
+
         UUID customerId = orderRequestDto.customerId();
         Map<UUID, Integer> checkoutItems = orderRequestDto.items();
 
         userAuthService.authenticateUser(orderRequestDto.customerId());
 
         Order order = new Order(customerId);
+        order.setExpiresAt(order.getCreatedAt().plusSeconds(expirationMinutes * 60));
         List<CheckoutItem> checkoutItemList = inventoryService.batchReserveStock(checkoutItems, order.getId());
         Long totalAmountCents = 0L;
         for(CheckoutItem checkoutItem: checkoutItemList) {
@@ -50,13 +64,6 @@ public class OrderServiceImpl implements OrderService {
 
         order.setTotalAmount(totalAmountCents);
 
-        PaymentIntentDto paymentIntentDto = paymentService.createPaymentSession(
-                order.getId(),
-                order.getTotalAmount()
-        );
-
-
-
         return new OrderResponseDto(
                 order.getId(),
                 order.getCustomerId(),
@@ -64,7 +71,36 @@ public class OrderServiceImpl implements OrderService {
                 order.getTotalAmount(),
                 order.getCurrency(),
                 order.getCreatedAt(),
-                order.getCreatedAt().plusSeconds(60 * 10)
+                order.getExpiresAt()
+        );
+    }
+
+
+    @Override
+    @Transactional
+    @Retryable(maxRetries = 3)
+    public OrderPaymentResponseDto proceedForPayment(OrderPaymentRequestDto paymentRequestDto) {
+        UUID orderId = paymentRequestDto.orderId();
+        UUID customerId = paymentRequestDto.customerId();
+        userAuthService.authenticateUser(customerId);
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+        if(order.getCustomerId() != customerId)
+            throw new UnauthorisedUserException(customerId, " paying for the order with Id: " + orderId);
+
+        PaymentIntentDto paymentIntentDto = paymentService.createPaymentSession(
+                order.getId(),
+                order.getTotalAmount()
+        );
+        order.setExpiresAt(order.getExpiresAt().plus(paymentGracePeriod));
+
+        return new OrderPaymentResponseDto(
+                orderId,
+                customerId,
+                order.getStatus(),
+                order.getTotalAmount(),
+                paymentIntentDto.clientSecret(),
+                paymentIntentDto.currency()
         );
     }
 
@@ -92,7 +128,7 @@ public class OrderServiceImpl implements OrderService {
                 ));
 
         inventoryService.releaseStock(idQtyMap);
-
+        order.setStatus(OrderStatus.CANCELLED_CHECKOUT);
         //As checkout is canceled no need for refund;
     }
 
